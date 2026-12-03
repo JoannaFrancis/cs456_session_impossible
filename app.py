@@ -12,8 +12,21 @@ SCHEMA = Path(__file__).with_name("schema.sql")
 SESSION_COOKIE = "portal_session"
 SIGN_IN_SECONDS = 600
 SESSION_SECONDS = 3600
-DEMO_USERNAME = "demo"
-DEMO_PASSWORD = "Portal-demo!"
+
+STUDENT = "student"
+PROFESSOR = "professor"
+
+#Basic users built in
+SEED_USERS = [
+    ("user1", "Student-one!", STUDENT),
+    ("user2", "Student-two!", STUDENT),
+    ("admin", "Professor-admin!", PROFESSOR),
+]
+# Pre-seeded grades for the student accounts
+SEED_GRADES = {
+    "user1": [("Homework 1", 88), ("Homework 2", 94), ("Midterm", 92)],
+    "user2": [("Homework 1", 75), ("Homework 2", 83), ("Midterm", 81)],
+}
 
 
 def connect(path):
@@ -27,16 +40,31 @@ def initialize_database(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as database:
         database.executescript(SCHEMA.read_text(encoding="utf-8"))
+
+        columns = {row["name"] for row in database.execute("PRAGMA table_info(users)")}
+        if "role" not in columns:
+            database.execute(
+                "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'student' "
+                "CHECK (role IN ('student', 'professor'))"
+            )
         with database:
             database.execute("BEGIN IMMEDIATE")
-            exists = database.execute(
-                "SELECT 1 FROM users WHERE username = ?", (DEMO_USERNAME,)
-            ).fetchone()
-            if exists is None:
-                database.execute(
-                    "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-                    (DEMO_USERNAME, generate_password_hash(DEMO_PASSWORD)),
-                )
+            for username, password, role in SEED_USERS:
+                exists = database.execute(
+                    "SELECT 1 FROM users WHERE username = ?", (username,)
+                ).fetchone()
+                if exists is None:
+                    database.execute(
+                        "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+                        (username, generate_password_hash(password), role),
+                    )
+            for username, grades in SEED_GRADES.items():
+                for assignment, score in grades:
+                    database.execute(
+                        """INSERT OR IGNORE INTO grades (student_id, assignment, score)
+                           SELECT id, ?, ? FROM users WHERE username = ?""",
+                        (assignment, score, username),
+                    )
 
 
 def create_app(database_path=None):
@@ -52,7 +80,7 @@ def create_app(database_path=None):
         g.db = connect(path)
         g.portal_session = g.db.execute(
             """SELECT sessions.id, sessions.csrf_token, users.id AS user_id,
-                      users.username
+                      users.username, users.role
                FROM sessions LEFT JOIN users ON users.id = sessions.user_id
                WHERE sessions.id = ? AND sessions.expires_at > ?""",
             (request.cookies.get(SESSION_COOKIE), int(time.time())),
@@ -104,6 +132,23 @@ def create_app(database_path=None):
         ):
             abort(400, "This form expired. Reload the page and try again.")
 
+    # Roles: 
+    # anonymous visitor (no signed-in user on the session) 
+    # student(standard user)
+    # and professor (administrator). 
+
+    def require_signed_in():
+        session = g.portal_session
+        if session is None or session["user_id"] is None:
+            return None
+        return session
+
+    def require_professor():
+        session = require_signed_in()
+        if session is not None and session["role"] != PROFESSOR:
+            abort(403, "Only the professor can do this.")
+        return session
+
     @app.get("/")
     def home():
         session = g.portal_session
@@ -142,8 +187,8 @@ def create_app(database_path=None):
 
     @app.get("/account")
     def account():
-        session = g.portal_session
-        if session is None or session["user_id"] is None:
+        session = require_signed_in()
+        if session is None:
             return redirect(url_for("home"))
         return render_template("course-portal.html", user=session)
 

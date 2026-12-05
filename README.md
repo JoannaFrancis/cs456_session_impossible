@@ -28,8 +28,8 @@ Press **Ctrl+C** in the terminal to stop the app. To remove the stopped containe
 | Role | Description |
 | --- | --- |
 | Anonymous visitor | Not signed in. Can view the course overview and sign in; `/account` redirects to sign-in. |
-| Student (`user1`, `user2`) | Authenticated standard user. |
-| Professor (`admin`) | Authenticated administrator. |
+| Student (`user1`, `user2`) | Authenticated standard user. Can view only their own grades. |
+| Professor (`admin`) | Authenticated administrator. Can view and update every student's grades. |
 
 Each user's role is stored in the `users` table. On every request the app looks up the session ID from the `HttpOnly` cookie, joins it to the user, and reads the role from the database, so the client cannot choose its own role.
 
@@ -40,27 +40,29 @@ Each user's role is stored in the `users` table. On every request the app looks 
 | Open the portal in a signed-out browser | The course overview and sign-in form appear. |
 | Submit an incorrect password | The portal shows **Invalid username or password**. |
 | Sign in as `user1` | The portal opens `/account` and displays **Signed in as user1 (student)**. |
-| Sign in as `admin` | The portal opens `/account` and displays **Signed in as admin (professor)**. |
+| Sign in as `user1` | **My grades** lists Homework 1: 88, Homework 2: 94, Midterm: 92, and no `user2` grades. |
+| Sign in as `user2` | **My grades** lists Homework 1: 75, Homework 2: 83, Midterm: 81, and no `user1` grades. |
+| Sign in as `admin` | The portal opens `/account` and displays **Signed in as admin (professor)** and **All student grades** for both students. |
+| As `admin`, change `user1` Midterm to 95 and select **Save** | The page reloads with 95; `user1` sees 95 after signing in. |
 | Sign out, then open [http://localhost:8000/account](http://localhost:8000/account) | The portal redirects to the sign-in page. |
 
 ## Project files
 
 | File | Purpose |
 | --- | --- |
-| `app.py` | Verifies credentials, manages login, session validation, and logout, and loads each user's role. |
+| `app.py` | Verifies credentials, manages login, session validation, and logout, loads each user's role, and runs the protected grade operations. |
 | `schema.sql` | Defines the SQLite users (with roles), sessions, and grades tables. |
-| `templates/course-portal.html` | Renders the course overview, sign-in form, and signed-in account view with the user's role. |
+| `templates/course-portal.html` | Renders the course overview, sign-in form, and signed-in account view with the student or professor grade table. |
 | `Dockerfile` and `compose.yaml` | Build and run the app locally. |
 
-## Next integration
+## Protected operations
 
-Still needed: at least two protected operations.
+| Operation | Route | Allowed | Anonymous visitor | Student |
+| --- | --- | --- | --- | --- |
+| View own grades | `GET /account` | Student | Redirected to sign-in | Sees only their own rows |
+| View all students' grades | `GET /account` | Professor | Redirected to sign-in | Sees only their own rows |
+| Update a grade | `POST /grades/update` | Professor | Redirected to sign-in | `403 Forbidden` |
 
-- A student can view only their own grades.
-- The professor can view and update all students' grades.
-
-Already in place:
-
-- **Roles:** anonymous visitor, student (`user1`, `user2`), and professor (`admin`).
-- **Grades:** the `grades` table in `schema.sql` and sample grades for `user1` and `user2` (`SEED_GRADES` in `app.py`).
-- **Helpers in `app.py`:** `require_signed_in()` and `require_professor()`.
+- The student's ID comes from the server-side session, never from the URL or a form field, so a student cannot request another student's grades.
+- `POST /grades/update` checks the role, then the CSRF token, then the input: the score must be a number from 0 to 100 (`400` otherwise), and the grade must belong to a student (`404` otherwise). SQL uses `?` placeholders.
+- Seeded grades use `INSERT OR IGNORE`, so restarting the app does not overwrite the professor's changes.

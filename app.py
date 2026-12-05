@@ -190,7 +190,55 @@ def create_app(database_path=None):
         session = require_signed_in()
         if session is None:
             return redirect(url_for("home"))
-        return render_template("course-portal.html", user=session)
+
+        if session["role"] == PROFESSOR:
+            # Protected operation: the professor sees every student's grades.
+            grades = g.db.execute(
+                """SELECT users.id AS student_id, users.username,
+                          grades.assignment, grades.score
+                   FROM grades JOIN users ON users.id = grades.student_id
+                   WHERE users.role = ?
+                   ORDER BY users.username, grades.assignment""",
+                (STUDENT,),
+            ).fetchall()
+        else:
+            # Protected operation: a student sees only their own grades. The
+            # student ID comes from the server-side session, never the request.
+            grades = g.db.execute(
+                """SELECT assignment, score FROM grades
+                   WHERE student_id = ? ORDER BY assignment""",
+                (session["user_id"],),
+            ).fetchall()
+
+        return render_template("course-portal.html", user=session, grades=grades)
+
+    @app.post("/grades/update")
+    def update_grade():
+        # Protected operation: only the professor can change a grade.
+        session = require_professor()  # a signed-in student gets 403 here
+        if session is None:
+            return redirect(url_for("home"), code=303)
+        validate_form()
+
+        try:
+            student_id = int(request.form["student_id"])
+            score = float(request.form["score"])
+        except (KeyError, ValueError):
+            abort(400, "Invalid grade.")
+        assignment = request.form.get("assignment", "")
+        if not 0 <= score <= 100:  # also rejects NaN
+            abort(400, "Score must be between 0 and 100.")
+
+        with g.db:
+            updated = g.db.execute(
+                """UPDATE grades SET score = ?
+                   WHERE student_id = ? AND assignment = ?
+                     AND student_id IN (SELECT id FROM users WHERE role = ?)""",
+                (score, student_id, assignment, STUDENT),
+            )
+        if updated.rowcount != 1:
+            abort(404, "Grade not found.")
+        return redirect(url_for("account"), code=303)
 
     @app.post("/logout")
     def logout():

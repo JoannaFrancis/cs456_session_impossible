@@ -36,6 +36,62 @@
       <p>No announcements yet.</p>
     </section>
 
+    {% if user and user.role == 'student' %}
+    <section id="my-grades">
+      <h2>My grades</h2>
+      {% if grades %}
+      <table>
+        <thead>
+          <tr><th scope="col">Assignment</th><th scope="col">Score</th></tr>
+        </thead>
+        <tbody>
+          {% for grade in grades %}
+          <tr><td>{{ grade.assignment }}</td><td>{{ '%g' % grade.score }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>No grades posted yet.</p>
+      {% endif %}
+    </section>
+    {% elif user and user.role == 'professor' %}
+    <section id="all-grades">
+      <h2>All student grades</h2>
+      {% if grades %}
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Student</th>
+            <th scope="col">Assignment</th>
+            <th scope="col">Score</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for grade in grades %}
+          <tr>
+            <td>{{ grade.username }}</td>
+            <td>{{ grade.assignment }}</td>
+            <td>
+              <form method="post" action="{{ url_for('update_grade') }}">
+                <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}">
+                <input type="hidden" name="student_id" value="{{ grade.student_id }}">
+                <input type="hidden" name="assignment" value="{{ grade.assignment }}">
+                <input type="number" name="score" value="{{ '%g' % grade.score }}"
+                       min="0" max="100" step="0.1" required
+                       aria-label="Score for {{ grade.username }}, {{ grade.assignment }}">
+                <button type="submit">Save</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>No student grades yet.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+
     {% if not user %}
     <section id="sign-in">
       <h2>Sign in</h2>
